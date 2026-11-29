@@ -44,7 +44,7 @@ export const RLY0_OFFICIAL_VENDORS: Readonly<
     name: "Google Gemini 官方 API Key",
     baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
     host: "generativelanguage.googleapis.com",
-    pattern: /^[A-Za-z0-9_-]{30,80}$/u,
+    pattern: /^(?:AQ\.)?[A-Za-z0-9._-]{30,120}$/u,
   },
   xai: {
     name: "xAI 官方 API Key",
