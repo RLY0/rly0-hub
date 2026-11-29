@@ -158,7 +158,7 @@ import { ClaudeAddLogin, importClaudeAccountFile } from "./claude-add-login.js";
 import { GrokAddLogin } from "./grok-add-login.js";
 import { createAgentAccountRoutes } from "./agent-account-routes.js";
 import { withConnectionHints } from "./agent-connection-hint.js";
-import { AntigravityUsageReader } from "../rly0-agents/antigravity-usage.js";
+import { AntigravityUsageReader, antigravityCliHome } from "../rly0-agents/antigravity-usage.js";
 import {
   DEFAULT_SHARED_RESOURCE_SETTINGS,
   setSharedResourceSettings,
@@ -475,6 +475,7 @@ export class Rly0HubService {
         "quota-cache",
         "antigravity-usage.json",
       ),
+      antigravityHome: antigravityCliHome(environment, options.platform ?? process.platform),
       ...(options.platform ? { platform: options.platform } : {}),
     });
     this.#state = new Rly0HubStateStore(environment);

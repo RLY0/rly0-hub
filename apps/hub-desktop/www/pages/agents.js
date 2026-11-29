@@ -374,6 +374,8 @@ window.registerHubAgents = ({
     let agentRelays = {};
     let claudeAccounts = {};
     let officialKeys = [];
+    // How Antigravity is signed in (agents.antigravity.cached: agy's own files, never runs agy).
+    let antigravityLogin = null;
     let isolation = null;
     let isolationTimer = null;
     let loadGeneration = 0;
@@ -442,16 +444,19 @@ window.registerHubAgents = ({
     async function load() {
       const generation = ++loadGeneration;
       cliSlots.clear();
-      const [list, relayList, selection, auth, status, keys, isolationStatus] = await Promise.all([
-        call("agents.list").catch(() => null),
-        call("relay.list").catch(() => null),
-        call("agents.relays.get").catch(() => ({ claudeCode: null })),
-        call("agents.claudeAccounts.list").catch(() => null),
-        call("agents.connectionStatus").catch(() => null),
-        call("agents.officialKeys.list").catch(() => null),
-        call("agents.isolation.status").catch(() => null),
-      ]);
+      const [list, relayList, selection, auth, status, keys, isolationStatus, agy] =
+        await Promise.all([
+          call("agents.list").catch(() => null),
+          call("relay.list").catch(() => null),
+          call("agents.relays.get").catch(() => ({ claudeCode: null })),
+          call("agents.claudeAccounts.list").catch(() => null),
+          call("agents.connectionStatus").catch(() => null),
+          call("agents.officialKeys.list").catch(() => null),
+          call("agents.isolation.status").catch(() => null),
+          call("agents.antigravity.cached").catch(() => null),
+        ]);
       if (!alive() || generation !== loadGeneration) return;
+      antigravityLogin = (agy && agy.login) || null;
       isolation = isolationStatus;
       officialKeys = (keys && keys.keys) || [];
       if (!alive()) return;
@@ -861,7 +866,13 @@ window.registerHubAgents = ({
             key,
           });
       } else {
-        options.push({ value: "own", label: "自己的登录（官方账号）" });
+        options.push({
+          value: "own",
+          label:
+            agent.id === "antigravity" && antigravityLogin && antigravityLogin.method === "gcp"
+              ? "自己的登录（Google Cloud 项目）"
+              : "自己的登录（官方账号）",
+        });
         // Third-party agents can run on any vendor's official API key saved on 账号.
         if (thirdParty)
           for (const key of officialKeys)

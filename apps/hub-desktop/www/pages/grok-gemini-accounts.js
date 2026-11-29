@@ -278,6 +278,8 @@ window.registerHubGrokGeminiAccounts = (
     USAGE_BAD_RESPONSE: "Antigravity 没有给出额度",
   };
   const MULTI_REASON = "暂不支持多个 Google 账号";
+  // agy signed in with a Google Cloud project (Vertex AI, pay as you go): no quota to read.
+  const payAsYouGo = (status) => Boolean(status && status.login && status.login.method === "gcp");
 
   function gemini(root, alive) {
     const list = h("div", { class: "grid compact" });
@@ -360,11 +362,14 @@ window.registerHubGrokGeminiAccounts = (
             : "先在「AI 助手」页装好 Antigravity，才能读取额度"
           : "登录状态暂未读到，请重试读取",
       );
-      const usage = state && state.usage;
+      const payg = installed && payAsYouGo(state);
+      const login = payg ? state.login : null;
+      const usage = payg ? null : state && state.usage;
       const historical = Boolean(usage && state.observationOnly);
-      const error = state && state.error;
-      // Antigravity has one login, so a working one is the one in use.
-      const inUse = installed && Boolean(usage) && !error && !historical;
+      const error = payg ? null : state && state.error;
+      // Antigravity has one login, so a working one is the one in use. A project login is
+      // signed in by definition (agy only records it after signing in), quota or not.
+      const inUse = installed && (payg || (Boolean(usage) && !error && !historical));
       const badge = !known
         ? h("span", { class: "tag" }, statusFailed ? "读取失败" : "读取中")
         : !installed
@@ -385,27 +390,33 @@ window.registerHubGrokGeminiAccounts = (
               ? statusFailed
                 ? "安装和登录状态未知，请重试"
                 : "正在读取本机状态"
-              : installed
-                ? "Google 账号 · 只有一个登录"
-                : "先在「AI 助手」页装好 Antigravity",
+              : payg
+                ? "Google Cloud 项目 · 按量付费"
+                : installed
+                  ? "Google 账号 · 只有一个登录"
+                  : "先在「AI 助手」页装好 Antigravity",
+            login && login.project ? `项目 ${login.project}` : null,
+            login && login.location ? `地区 ${login.location}` : null,
           ],
           badge,
-          quota: usage
-            ? cards.quotaCards(usage, {
-                updated: true,
-                stale: error || null,
-              })
-            : cards.quotaCards(null, {
-                reason: !known
-                  ? statusFailed
-                    ? "状态读取失败，请重试读取"
-                    : "正在读取本机状态"
-                  : !installed
-                    ? "装好 Antigravity 后可以读取额度"
-                    : error
-                      ? `读取失败：${AGY_ERRORS[error] || explain(error)}`
-                      : "点刷新读取额度",
-              }),
+          quota: payg
+            ? cards.quotaCards(null, { value: "不支持", reason: "按量计费，没有额度" })
+            : usage
+              ? cards.quotaCards(usage, {
+                  updated: true,
+                  stale: error || null,
+                })
+              : cards.quotaCards(null, {
+                  reason: !known
+                    ? statusFailed
+                      ? "状态读取失败，请重试读取"
+                      : "正在读取本机状态"
+                    : !installed
+                      ? "装好 Antigravity 后可以读取额度"
+                      : error
+                        ? `读取失败：${AGY_ERRORS[error] || explain(error)}`
+                        : "点刷新读取额度",
+                }),
           notes: [
             historical
               ? h("p", { class: "sub" }, "这是上次查询的额度；当前登录尚未核实，点刷新读取当前额度")
@@ -443,7 +454,13 @@ window.registerHubGrokGeminiAccounts = (
       const version = ++stateVersion;
       call("agents.antigravity.cached")
         .then((cached) => {
-          if (!alive() || version !== stateVersion || !cached || !cached.usage) return;
+          if (!alive() || version !== stateVersion || !cached) return;
+          if (payAsYouGo(cached)) {
+            state = { ...(state || {}), ...cached };
+            render();
+            return;
+          }
+          if (!cached.usage) return;
           if (state && state.error === "ANTIGRAVITY_NOT_LOGGED_IN") return;
           state = { ...(state || {}), ...cached, observationOnly: true };
           refresh.stamp(cached.usage.fetchedAt * 1000);

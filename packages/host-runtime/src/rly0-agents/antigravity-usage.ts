@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
 import os from "node:os";
+import path from "node:path";
 import { z } from "zod";
 import { writePrivateQuotaCache } from "../rly0-maintenance/private-quota-cache.js";
 
@@ -13,7 +14,19 @@ import { commandExists } from "./claude-code-auth.js";
  * and IDE extensions; the Hub never reads, copies or switches it (see
  * docs/harnesses/antigravity/multi-account-research.md). Read only on request: an unsigned agy
  * may start its own sign-in.
+ *
+ * Which kind of login agy uses is read from its own files, never from the credential: the CLI
+ * records the method it signed in with (`cache/onboarding.json` → `previousAuthMethod`, the same
+ * value cli.log prints as `applyAuthResult: … authMethod=…`) and, for a Google Cloud project, the
+ * project and region it chose (`settings.json` → `gcp.project` / `gcp.location`). A Google Cloud
+ * project is Vertex AI billed pay-as-you-go: it has no quota, and `/usage` answers with no groups.
  */
+export interface AntigravityLogin {
+  /** `gcp`: a Google Cloud project, pay-as-you-go. `consumer`: a Google account's own quota. */
+  method: "gcp" | "consumer";
+  project?: string;
+  location?: string;
+}
 export interface AntigravityUsageWindow {
   kind: "primary" | "secondary" | "other";
   label: string;
@@ -35,6 +48,8 @@ export interface AntigravityUsageStatus {
   /** Historical observation, not proof of who is signed in now. */
   observationOnly?: boolean;
   cacheError?: string;
+  /** How agy is signed in, when its files say so. */
+  login?: AntigravityLogin;
 }
 
 export type AntigravityUsageRunner = (
@@ -71,6 +86,47 @@ const cachedStatusSchema = z
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** agy's data folder: `~/.gemini/antigravity-cli` on every platform. */
+export function antigravityCliHome(environment: NodeJS.ProcessEnv, platform: NodeJS.Platform) {
+  const home = (platform === "win32" ? environment.USERPROFILE : environment.HOME) || os.homedir();
+  return path.join(home, ".gemini", "antigravity-cli");
+}
+
+async function readSmallJson(file: string): Promise<unknown> {
+  try {
+    const text = await fs.readFile(file, "utf8");
+    return text.length > 64 * 1024 ? null : (JSON.parse(text) as unknown);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The login method agy last signed in with, plus the Google Cloud project and region for a
+ * project login. Only these named, non-secret fields are read; anything unexpected is unknown.
+ */
+export async function readAntigravityLogin(home: string): Promise<AntigravityLogin | undefined> {
+  const onboarding = await readSmallJson(path.join(home, "cache", "onboarding.json"));
+  const method = record(onboarding) ? onboarding.previousAuthMethod : undefined;
+  if (method === "consumer") return { method: "consumer" };
+  if (method !== "gcp") return undefined;
+  const settings = await readSmallJson(path.join(home, "settings.json"));
+  const gcp = record(settings) && record(settings.gcp) ? settings.gcp : {};
+  const project =
+    typeof gcp.project === "string" && /^[a-z][a-z0-9-]{4,62}$/u.test(gcp.project)
+      ? gcp.project
+      : undefined;
+  const location =
+    typeof gcp.location === "string" && /^[a-z0-9-]{1,40}$/u.test(gcp.location)
+      ? gcp.location
+      : undefined;
+  return {
+    method: "gcp",
+    ...(project ? { project } : {}),
+    ...(location ? { location } : {}),
+  };
 }
 
 /** One window per `/usage` bucket, consumed side (the CLI reports `remaining_fraction`). */
@@ -161,6 +217,7 @@ export class AntigravityUsageReader {
   readonly #fileExists: ((file: string) => boolean) | undefined;
   readonly #now: () => number;
   readonly #snapshotPath: string | undefined;
+  readonly #home: string | undefined;
   #loaded: Promise<void> | null = null;
   #last: Omit<AntigravityUsageStatus, "installed"> = {};
   #inFlight: Promise<AntigravityUsageStatus> | null = null;
@@ -172,6 +229,8 @@ export class AntigravityUsageReader {
     fileExists?: (file: string) => boolean;
     now?: () => number;
     snapshotPath?: string;
+    /** agy's data folder (`antigravityCliHome`); without it the login kind is not read. */
+    antigravityHome?: string;
   }) {
     this.#environment = options.environment;
     this.#platform = options.platform ?? process.platform;
@@ -179,6 +238,29 @@ export class AntigravityUsageReader {
     this.#fileExists = options.fileExists;
     this.#now = options.now ?? Date.now;
     this.#snapshotPath = options.snapshotPath;
+    this.#home = options.antigravityHome;
+  }
+
+  async #login(): Promise<AntigravityLogin | undefined> {
+    return this.#home ? readAntigravityLogin(this.#home) : undefined;
+  }
+
+  /**
+   * The status as shown: a pay-as-you-go project has no quota, so an old account's numbers or a
+   * failed `/usage` from before the switch say nothing about it.
+   */
+  #shown(login: AntigravityLogin | undefined): Omit<AntigravityUsageStatus, "installed"> {
+    if (login?.method === "gcp") {
+      const rest = { ...this.#last };
+      delete rest.usage;
+      delete rest.error;
+      return { ...rest, login };
+    }
+    return {
+      ...this.#last,
+      ...(this.#last.usage ? { observationOnly: true } : {}),
+      ...(login ? { login } : {}),
+    };
   }
 
   async #installed(): Promise<{ installed: boolean; environment: NodeJS.ProcessEnv }> {
@@ -191,14 +273,18 @@ export class AntigravityUsageReader {
 
   /** What is known without running agy: installed, and the last read (if any). */
   async status(): Promise<AntigravityUsageStatus> {
-    const [{ installed }] = await Promise.all([this.#installed(), this.#loadSnapshot()]);
-    return { installed, ...this.#last, ...(this.#last.usage ? { observationOnly: true } : {}) };
+    const [{ installed }, login] = await Promise.all([
+      this.#installed(),
+      this.#login(),
+      this.#loadSnapshot(),
+    ]);
+    return { installed, ...this.#shown(login) };
   }
 
   /** Disk/memory only: does not even wait for PATH discovery or launch agy. */
   async cached(): Promise<Omit<AntigravityUsageStatus, "installed">> {
     await this.#loadSnapshot();
-    return { ...this.#last, ...(this.#last.usage ? { observationOnly: true } : {}) };
+    return this.#shown(await this.#login());
   }
 
   #loadSnapshot(): Promise<void> {
@@ -272,6 +358,14 @@ export class AntigravityUsageReader {
     await this.#loadSnapshot();
     const { installed, environment } = await this.#installed();
     if (!installed) return { installed: false };
+    const login = await this.#login();
+    if (login?.method === "gcp") {
+      // Pay-as-you-go has no quota to read: do not run `/usage`, and drop the old account's
+      // numbers so they never come back as this login's.
+      this.#last = { checkedAt: Math.floor(this.#now() / 1000) };
+      await this.#saveSnapshot();
+      return { installed: true, ...this.#shown(login) };
+    }
     const result = await this.#run(environment).catch(() => null);
     const now = this.#now();
     const usage = result ? parseAntigravityUsage(result.stdout, now) : null;
@@ -294,6 +388,7 @@ export class AntigravityUsageReader {
       installed: true,
       ...this.#last,
       ...(!usage && this.#last.usage ? { observationOnly: true } : {}),
+      ...(login ? { login } : {}),
     };
   }
 }

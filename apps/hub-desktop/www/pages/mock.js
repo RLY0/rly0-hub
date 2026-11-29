@@ -467,6 +467,10 @@ window.hubManagementMock = (() => {
     fetchedAt: at(0),
   });
   let agyState = { installed: agyInstalled };
+  // `?agy=gcp` previews agy signed in with a Google Cloud project (pay as you go).
+  const agyGcp = new URLSearchParams(location.search).get("agy") === "gcp";
+  const agyGcpLogin = { method: "gcp", project: "cs-project-eup42jxr", location: "global" };
+  if (agyGcp) agyState = { installed: true, login: agyGcpLogin };
   if (new URLSearchParams(location.search).get("agyCache") === "1") {
     agyState = {
       ...agyState,
@@ -1243,11 +1247,13 @@ window.hubManagementMock = (() => {
       case "agents.antigravity.status":
         return { ...agyState, ...(agyState.usage ? { observationOnly: true } : {}) };
       case "agents.antigravity.cached":
+        if (agyState.login) return { login: agyState.login };
         return agyState.usage ? { usage: agyState.usage, observationOnly: true } : {};
       case "agents.antigravity.usage":
         // First read succeeds; later ones time out and keep the last numbers.
         agyCalls += 1;
         if (!agyInstalled) return { installed: false };
+        if (agyGcp) return { installed: true, login: agyGcpLogin, checkedAt: at(0), __delay: 300 };
         agyState =
           agyCalls === 1
             ? { installed: true, usage: agyUsage(), checkedAt: at(0) }
