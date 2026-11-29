@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.11.60
+
+### Fixes
+- Antigravity signed in with a Google Cloud project (Vertex AI, billed pay-as-you-go) showed an old account's quota and "刷新失败" on the Google card. The Hub now reads how agy signed in from agy's own files (never the credential) and shows that login as 使用中 with its project and region and "按量计费，没有额度", without running /usage for it. A Google account login behaves as before, and the AI 助手 使用 menu names the project login.
+- Google Gemini official API keys in Google's newer "AQ." format were rejected as invalid; they are now accepted.
+- Claude Code: when you stopped a reply that Claude started by itself after a background task finished, the history could show "[Request interrupted by user]" as a separate message from you and the reply was not marked as stopped. The stop is now attributed to the reply it belongs to (from upstream CodexHost v0.31.0).
+
+### 修复
+- 修复：Antigravity 用 Google Cloud 项目登录（Vertex AI，按量计费）时，Google 卡片会显示旧账号的额度和「刷新失败」。现在 Hub 从 agy 自己的设置文件读出它是怎么登录的（不读凭据），这种登录显示为「使用中」，写明项目和地区，并标注「按量计费，没有额度」，不再为它查额度；用 Google 账号登录的照旧。AI 助手页的「使用」菜单也会写明是项目登录。
+- 修复：Google 新格式（以「AQ.」开头）的 Gemini 官方 API Key 被判为格式不对，现在可以正常添加。
+- 修复：Claude Code 在后台任务完成后自己接着回复时，如果你中途点了停止，历史里会多出一条「[Request interrupted by user]」当成你发的消息，那轮回复也没标成已停止。现在停止会正确记到它所属的那轮回复上（来自上游 CodexHost v0.31.0）。
+
 ## 0.11.59
 
 ### Fixes
