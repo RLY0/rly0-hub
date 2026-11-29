@@ -132,11 +132,14 @@ function visibleUserTextParts(message: ClaudeHistoryMessage): string[] {
   return parts.filter((part) => !isLocalCommandRecord(part) && !isTaskNotificationRecord(part));
 }
 
-function isInterruptionRecord(value: Record<string, unknown>, promptId: string | null): boolean {
+function isInterruptionRecord(
+  value: Record<string, unknown>,
+  turnPromptIds: ReadonlySet<string>,
+): boolean {
   if (
     value.type !== "user" ||
-    promptId === null ||
-    value.promptId !== promptId ||
+    typeof value.promptId !== "string" ||
+    !turnPromptIds.has(value.promptId) ||
     value.promptSource !== undefined ||
     !isRecord(value.message)
   )
@@ -155,7 +158,7 @@ function isInterruptionRecord(value: Record<string, unknown>, promptId: string |
 function conversationMessages(values: unknown[], sessionId: string): ClaudeHistoryMessage[] {
   const messages: ClaudeHistoryMessage[] = [];
   const ids = new Set<string>();
-  let promptId: string | null = null;
+  const turnPromptIds = new Set<string>();
   const occupancy = new ClaudeBackgroundOccupancy();
   let accumulator = new ClaudeNativeTurnAccumulator();
   const sends = new Map<string, string | undefined>();
@@ -193,8 +196,9 @@ function conversationMessages(values: unknown[], sessionId: string): ClaudeHisto
     }
     if (ids.has(value.uuid)) throw new Error("Claude history contains duplicate message IDs");
     ids.add(value.uuid);
-    // A native interruption ends the prompt whose ID it reuses. Its user record omits promptSource.
-    const interrupted = isInterruptionRecord(value, promptId);
+    // A native interruption reuses the promptId of the record that started the Turn
+    // or of a notification merged into it.
+    const interrupted = isInterruptionRecord(value, turnPromptIds);
     const message: ClaudeHistoryMessage = {
       type: value.type,
       uuid: value.uuid,
@@ -225,9 +229,17 @@ function conversationMessages(values: unknown[], sessionId: string): ClaudeHisto
     message.startsTurn =
       isHumanUser(message) || (notification && !occupancy.unsettled && !pendingNotification);
     if (message.startsTurn) {
+      turnPromptIds.clear();
       occupancy.clear();
       sends.clear();
       accumulator = new ClaudeNativeTurnAccumulator();
+    }
+    if (
+      (message.startsTurn || notification) &&
+      typeof value.promptId === "string" &&
+      value.promptId.length > 0
+    ) {
+      turnPromptIds.add(value.promptId);
     }
     for (const event of accumulator.consume(value).events) {
       if (event.type === "subagent.started") {
@@ -259,12 +271,11 @@ function conversationMessages(values: unknown[], sessionId: string): ClaudeHisto
         occupancy.releaseContinuations();
       }
     }
-    if (interrupted) occupancy.clear();
-    messages.push(message);
-    if (isHumanUser(message) || notification) {
-      promptId =
-        typeof value.promptId === "string" && value.promptId.length > 0 ? value.promptId : null;
+    if (interrupted) {
+      pendingNotification = false;
+      occupancy.clear();
     }
+    messages.push(message);
   }
   // An ordinary user record for the SDK input owns its native Turn boundary,
   // including when the user record has a new UUID after a native Fork.
