@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.11.61
+
+### Fixes
+- When an external AI assistant (Claude Code and others) was selected in the Codex composer, Codex could briefly show its own Model button in a "loading" state next to the Hub's model control while its model list loaded, displaying a raw internal route string (codexhost/plugin-v1@…) or an empty grey placeholder. The Hub now also hides that loading button, and only when it is the composer's single native Model control (from upstream CodexHost v0.32.0).
+
+### 修复
+- 修复：在 Codex 输入框里选了外部 AI 助手（Claude Code 等）时，Codex 自己的模型按钮在加载模型列表的那一小段时间里会以「加载中」的样子露在 Hub 模型按钮旁边，显示一串内部线路字符（codexhost/plugin-v1@…）或一块灰色空占位。现在 Hub 会把这个加载中的按钮也藏起来，而且只在能确定它就是输入框里唯一的原生模型按钮时才藏（来自上游 CodexHost v0.32.0）。
+
 ## 0.11.60
 
 ### Fixes
