@@ -58,6 +58,7 @@ import {
   type RendererHarnessCommandControl,
 } from "./renderer-harness-command-control.js";
 import { observeRendererCompactComposer } from "./renderer-trigger-chip-style.js";
+import { isNativeModelLoadingButton } from "./renderer-native-model-loading.js";
 
 export { CONTROL_ATTRIBUTE };
 export type ExternalModelControlView = RendererModelControlView;
@@ -383,8 +384,20 @@ function nativePermissionModeControlForComposer(composer: Element): HTMLElement 
 
 function nativeModelControlForComposer(composer: Element): HTMLElement | null {
   const candidates = [
-    ...composer.querySelectorAll<HTMLElement>('button[aria-haspopup="menu"]'),
-  ].filter((element) => isNativeModelControlCandidate(element));
+    ...composer.querySelectorAll<HTMLButtonElement>(
+      'button[aria-haspopup="menu"], button[data-composer-navigation-target="reasoning"]',
+    ),
+  ].filter(
+    (button) =>
+      isNativeModelControlCandidate(button) ||
+      // While its model catalog loads, Codex Desktop renders the Model control as a disabled,
+      // aria-busy button showing either the raw plugin route carrier or an empty skeleton; hide
+      // it beside the external Harness control (from upstream CodexHost v0.32.0).
+      (!button.hasAttribute(CONTROL_ATTRIBUTE) &&
+        !button.hasAttribute("data-codexhost-model-control") &&
+        button.closest(CODEX_COMPOSER_SELECTOR) === composer &&
+        isNativeModelLoadingButton(button, composer)),
+  );
   return candidates.length === 1 ? (candidates[0] ?? null) : null;
 }
 

@@ -492,7 +492,7 @@ describe("Renderer Composer DOM behavior", () => {
     const composer = {
       ...noNativeRequest,
       querySelectorAll: (selector: string) =>
-        selector === 'button[aria-haspopup="menu"]' ? [replacement] : [],
+        selector.includes('button[aria-haspopup="menu"]') ? [replacement] : [],
     } as unknown as Element;
     const trigger = new FakeElement();
     const control = {
@@ -522,6 +522,171 @@ describe("Renderer Composer DOM behavior", () => {
     expect(replacement.hidden).toBe(true);
     expect(replacement.getAttribute("aria-hidden")).toBe("true");
     expect(control.nativeModelControl?.element).toBe(replacement);
+    vi.unstubAllGlobals();
+  });
+
+  it("hides the native Model loading button only when it is unambiguous (upstream v0.32.0)", () => {
+    const navigation = "data-composer-navigation-target";
+    const fixture: { composer: Element | null } = { composer: null };
+    class FakeElement {
+      readonly attributes = new Map<string, string>();
+      children: unknown[] = [];
+      className = "";
+      disabled = false;
+      hidden = false;
+      localName = "button";
+      textContent = "";
+      readonly style: Record<string, string> = {};
+      inside = true;
+
+      click(): void {}
+      contains(): boolean {
+        return false;
+      }
+      getAttribute(name: string): string | null {
+        return this.attributes.get(name) ?? null;
+      }
+      hasAttribute(name: string): boolean {
+        return this.attributes.has(name);
+      }
+      matches(selector: string): boolean {
+        return selector === 'button[aria-haspopup="menu"]' && this.hasAttribute("aria-haspopup");
+      }
+      closest(): Element | null {
+        return this.inside ? fixture.composer : null;
+      }
+      removeAttribute(name: string): void {
+        this.attributes.delete(name);
+      }
+      setAttribute(name: string, value: string): void {
+        this.attributes.set(name, value);
+      }
+    }
+    vi.stubGlobal("HTMLElement", FakeElement);
+    vi.stubGlobal("document", { activeElement: null });
+    let live: FakeElement[] = [];
+    const composer = {
+      ...noNativeRequest,
+      querySelectorAll: () => live,
+    } as unknown as Element;
+    fixture.composer = composer;
+
+    const busy = () => {
+      const button = new FakeElement();
+      button.setAttribute(navigation, "reasoning");
+      button.setAttribute("aria-busy", "true");
+      button.disabled = true;
+      return button;
+    };
+    const withLabel = (label: string) => {
+      const button = busy();
+      button.children = [
+        { localName: "span", firstChild: { nodeName: "#text", nodeValue: label } },
+      ];
+      return button;
+    };
+    const carrier = encodeHarnessPluginRoute({ harnessId: harnessIdSchema.parse("claude-code") });
+    const carrierLoading = withLabel(carrier);
+    const malformedLoading = withLabel("codexhost/plugin-v1@7069");
+    const embeddedCarrierLoading = withLabel(`Model: ${carrier}`);
+    const outsideCarrierLoading = withLabel(carrier);
+    outsideCarrierLoading.inside = false;
+    const enabledCarrier = withLabel(carrier);
+    enabledCarrier.disabled = false;
+    const unlabeledLoading = busy();
+
+    const skeleton = (ownerProps: Record<string, unknown> | null) => {
+      const button = busy();
+      button.setAttribute("aria-label", "Loading model\u2026");
+      const placeholder = new FakeElement();
+      placeholder.localName = "span";
+      placeholder.setAttribute("aria-hidden", "true");
+      placeholder.setAttribute("data-size", "sm");
+      button.children = [placeholder];
+      if (ownerProps) {
+        const host: Record<string, unknown> = {
+          stateNode: button,
+          memoizedProps: { [navigation]: "reasoning", "aria-busy": true, disabled: true },
+          child: null,
+        };
+        const owner: Record<string, unknown> = { stateNode: null, memoizedProps: ownerProps };
+        const composerFiber: Record<string, unknown> = { stateNode: composer, memoizedProps: {} };
+        const root: Record<string, unknown> = { stateNode: {}, return: null };
+        (root.stateNode as Record<string, unknown>).current = root;
+        for (const [parent, child] of [
+          [root, composerFiber],
+          [composerFiber, owner],
+          [owner, host],
+        ] as const) {
+          parent.child = child;
+          child.return = parent;
+        }
+        Object.assign(button, { __reactFiber$fixture: host });
+      }
+      return button;
+    };
+    const threadSkeleton = skeleton({
+      conversationId: "thread-1",
+      permissionsHostId: "local",
+      permissionsCwdOverride: null,
+      hasThreadResumeFailed: false,
+    });
+    const unownedSkeleton = skeleton(null);
+
+    const menu = new FakeElement();
+    menu.setAttribute("aria-haspopup", "menu");
+    menu.setAttribute("data-codex-intelligence-trigger", "true");
+    menu.setAttribute(navigation, "reasoning");
+
+    const control = {
+      composer,
+      modelPicker: { trigger: new FakeElement(), root: { parentElement: {} } },
+      nativeModelControl: null,
+      nativePermissionModeControl: null,
+      nativeContextUsageControl: null,
+      credits: { anchor: null, place: vi.fn(), root: { remove: vi.fn() } },
+      usage: { anchor: null, place: vi.fn(), dispose: vi.fn(), root: { remove: vi.fn() } },
+      composerId: "test-composer",
+    } as unknown as ComposerAgentControl;
+
+    live = [
+      carrierLoading,
+      malformedLoading,
+      embeddedCarrierLoading,
+      outsideCarrierLoading,
+      enabledCarrier,
+      unlabeledLoading,
+      unownedSkeleton,
+    ];
+    reconcileComposerNativeControls(control, true, true);
+    expect(carrierLoading.hidden).toBe(true);
+    expect(carrierLoading.getAttribute("aria-hidden")).toBe("true");
+    for (const button of live.slice(1)) {
+      expect(button.hidden).toBe(false);
+      expect(button.getAttribute("aria-hidden")).toBeNull();
+    }
+
+    // Once the catalog loads, the real menu replaces the loading button.
+    live = [menu];
+    reconcileComposerNativeControls(control, true, true);
+    expect(carrierLoading.hidden).toBe(false);
+    expect(menu.hidden).toBe(true);
+
+    control.nativeModelControl = null;
+    live = [threadSkeleton, unownedSkeleton];
+    reconcileComposerNativeControls(control, true, true);
+    expect(threadSkeleton.hidden).toBe(true);
+    expect(unownedSkeleton.hidden).toBe(false);
+    reconcileComposerNativeControls(control, false, false);
+    expect(threadSkeleton.hidden).toBe(false);
+
+    // Ambiguity keeps every native control visible.
+    control.nativeModelControl = null;
+    live = [threadSkeleton, carrierLoading];
+    reconcileComposerNativeControls(control, true, true);
+    expect(threadSkeleton.hidden).toBe(false);
+    expect(carrierLoading.hidden).toBe(false);
+    expect(control.nativeModelControl).toBeNull();
     vi.unstubAllGlobals();
   });
 
